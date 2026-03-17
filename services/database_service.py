@@ -137,6 +137,8 @@ class DatabaseService:
     @contextmanager
     def transaction(self):
         """Context manager for database transactions."""
+        if not self.conn:
+            raise RuntimeError("No database connection available")
         try:
             yield self.conn
             self.conn.commit()
@@ -155,14 +157,20 @@ class DatabaseService:
         Returns:
             Cursor object
         """
+        if not self.conn:
+            raise RuntimeError("No database connection available")
         return self.conn.execute(sql, params)
     
     def executemany(self, sql: str, params):
         """Execute SQL query with multiple parameter sets."""
+        if not self.conn:
+            raise RuntimeError("No database connection available")
         return self.conn.executemany(sql, params)
     
     def commit(self):
         """Commit current transaction."""
+        if not self.conn:
+            raise RuntimeError("No database connection available")
         self.conn.commit()
     
     def close(self):
@@ -189,7 +197,10 @@ class DatabaseService:
         """
         cur = self.execute(sql, tuple(data.values()))
         self.commit()
-        return cur.lastrowid or self.get_image_id(data["path"])
+        image_id = cur.lastrowid if cur.lastrowid else self.get_image_id(data["path"])
+        if image_id is None:
+            raise RuntimeError(f"Failed to get image ID for path: {data['path']}")
+        return image_id
     
     def already_processed(self, image_id: int, table: str, extra_where: str = "") -> bool:
         """Check if image has been processed for a specific table."""
