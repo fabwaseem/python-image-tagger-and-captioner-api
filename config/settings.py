@@ -24,12 +24,12 @@ class Settings:
     """Global settings for the image classifier system."""
     
     # Database
-    db_path: str = "image_tags.db"
+    db_path: str = "D:/code/personal/wallpapers/data/images.db"
     
     # Processing
     batch_size: int = 4
     max_image_size: int = 1024
-    tag_threshold: float = 0.25
+    tag_threshold: float = 0.35
     num_colors: int = 8
     
     # Device
@@ -42,13 +42,13 @@ class Settings:
     # Model configurations
     florence_config: ModelConfig = field(default_factory=lambda: ModelConfig(
         name="florence",
-        model_id="MiaoshouAI/Florence-2-large-PromptGen-v2.0",
+        model_id="microsoft/Florence-2-large",
         dtype="float16"
     ))
     
     tagger_config: ModelConfig = field(default_factory=lambda: ModelConfig(
         name="tagger",
-        model_id="SmilingWolf/wd-swinv2-tagger-v3"
+        model_id="SmilingWolf/wd-vit-tagger-v3"
     ))
     
     imagenet_config: ModelConfig = field(default_factory=lambda: ModelConfig(

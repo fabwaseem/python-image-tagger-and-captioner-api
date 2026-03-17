@@ -116,7 +116,7 @@ def main():
     # Tag command
     tag_parser = subparsers.add_parser("tag", help="Run tagging pipeline on a folder")
     tag_parser.add_argument("folder", help="Root folder to scan")
-    tag_parser.add_argument("--db", default="image_tags.db", help="Database path")
+    tag_parser.add_argument("--db", default="D:/code/personal/wallpapers/data/images.db", help="Database path")
     tag_parser.add_argument("--models", default=None, help="Comma-separated models: florence,tagger,imagenet,clip,colors")
     tag_parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
     tag_parser.add_argument("--tag-threshold", type=float, default=0.25, help="Tag confidence threshold")
@@ -130,11 +130,11 @@ def main():
     # Search command
     search_parser = subparsers.add_parser("search", help="Search images by tag")
     search_parser.add_argument("query", help="Tag search query")
-    search_parser.add_argument("--db", default="image_tags.db", help="Database path")
+    search_parser.add_argument("--db", default="D:/code/personal/wallpapers/data/images.db", help="Database path")
     
     # Stats command
     stats_parser = subparsers.add_parser("stats", help="Show database statistics")
-    stats_parser.add_argument("--db", default="image_tags.db", help="Database path")
+    stats_parser.add_argument("--db", default="D:/code/personal/wallpapers/data/images.db", help="Database path")
     
     args = parser.parse_args()
     
