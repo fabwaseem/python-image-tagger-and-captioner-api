@@ -1,0 +1,52 @@
+{
+  "$schema": "https://railway.com/railway.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile"
+  },
+  "deploy": {
+    "numReplicas": 1,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 10,
+    "startupTimeout": 300
+  },
+  "domains": [
+    {
+      "name": "image-classifier",
+      "nginxConfig": {
+        "enableHttp2": true,
+        "forceHttps": false
+      }
+    }
+  ],
+  "environmentVariables": [
+    {
+      "key": "API_HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "key": "API_PORT",
+      "value": "8000"
+    },
+    {
+      "key": "API_DEBUG",
+      "value": "false"
+    },
+    {
+      "key": "DEVICE",
+      "value": "cpu"
+    },
+    {
+      "key": "ENABLE_IMAGENET",
+      "value": "false"
+    },
+    {
+      "key": "ENABLE_CLIP",
+      "value": "false"
+    },
+    {
+      "key": "LOG_LEVEL",
+      "value": "INFO"
+    }
+  ]
+}

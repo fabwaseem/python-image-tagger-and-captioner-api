@@ -115,6 +115,97 @@ The system stores:
 - Object detections with bounding boxes
 - CLIP embeddings for similarity search
 
+## API Server
+
+The project includes a FastAPI-based REST API server for image classification.
+
+### Running the API Locally
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Start the API server
+uvicorn image_classifier.api.main:app --reload
+```
+
+The API will be available at `http://localhost:8000`. Visit `/docs` for the interactive API documentation.
+
+### API Endpoints
+
+- `POST /api/v1/classify` - Upload and classify an image
+- `GET /api/v1/models` - List available models
+- `GET /health` - Health check endpoint
+
+## Railway Deployment
+
+This project is configured for deployment on Railway.app.
+
+### Prerequisites
+
+1. A [Railway](https://railway.app) account
+2. Railway CLI installed (`npm install -g @railway/cli`)
+
+### Deployment Steps
+
+1. **Login to Railway**:
+
+   ```bash
+   railway login
+   ```
+
+2. **Create a new project**:
+
+   ```bash
+   railway init
+   ```
+
+3. **Deploy to Railway**:
+
+   ```bash
+   railway up
+   ```
+
+4. **Set environment variables** (optional, defaults are pre-configured):
+
+   ```bash
+   railway variables set DEVICE=cpu
+   railway variables set ENABLE_FLORENCE=true
+   railway variables set ENABLE_TAGGER=true
+   railway variables set LOG_LEVEL=INFO
+   ```
+
+5. **View logs**:
+   ```bash
+   railway logs
+   ```
+
+### Railway Configuration Files
+
+- `railway.json` - Railway project configuration
+- `Dockerfile` - Docker build configuration
+- `Procfile` - Process definition for Railway
+- `api/.env.production` - Production environment variables template
+
+### Recommended Settings for Railway
+
+For optimal performance on Railway's infrastructure:
+
+```
+DEVICE=cpu
+ENABLE_FLORENCE=true
+ENABLE_TAGGER=true
+ENABLE_COLORS=true
+ENABLE_IMAGENET=false  # Disable for faster startup
+ENABLE_CLIP=false  # Disable for faster startup
+LOG_LEVEL=INFO
+LOG_REQUESTS=false
+```
+
+### Note on GPU
+
+Railway's free tier does not include GPU. The API is configured to run on CPU by default. For GPU support, consider upgrading to a Railway plan with GPU instances.
+
 ## License
 
 MIT

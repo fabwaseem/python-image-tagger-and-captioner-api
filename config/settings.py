@@ -1,7 +1,31 @@
 """Configuration settings for the image classifier."""
+import os
 from dataclasses import dataclass, field
 from typing import Optional, List
 from pathlib import Path
+
+
+def get_env_db_path() -> str:
+    """Get database path from environment variable or use default."""
+    # Check for Railway-provided database URL
+    if os.getenv("DATABASE_URL"):
+        # For Railway MySQL/PostgreSQL, we'll use a local SQLite file
+        # as the API primarily uses SQLite
+        return os.getenv("DB_PATH", "/tmp/images.db")
+    return os.getenv("DB_PATH", "D:/code/personal/wallpapers/data/images.db")
+
+
+def get_env_cache_dir() -> Path:
+    """Get cache directory from environment variable or use default."""
+    cache_dir = os.getenv("CACHE_DIR")
+    if cache_dir:
+        return Path(cache_dir)
+    return Path.home() / ".cache" / "image_classifier"
+
+
+def get_env_device() -> Optional[str]:
+    """Get device from environment variable or return None for auto-detect."""
+    return os.getenv("DEVICE", None)
 
 
 @dataclass
@@ -23,8 +47,8 @@ class ModelConfig:
 class Settings:
     """Global settings for the image classifier system."""
     
-    # Database
-    db_path: str = "D:/code/personal/wallpapers/data/images.db"
+    # Database - uses environment variable DB_PATH or DATABASE_URL
+    db_path: str = field(default_factory=get_env_db_path)
     
     # Processing
     batch_size: int = 4
@@ -32,11 +56,11 @@ class Settings:
     tag_threshold: float = 0.35
     num_colors: int = 8
     
-    # Device
-    device: Optional[str] = None  # auto-detect if None
+    # Device - uses environment variable DEVICE
+    device: Optional[str] = field(default_factory=get_env_device)
     
-    # Models
-    models_cache_dir: Path = field(default_factory=lambda: Path.home() / ".cache" / "image_classifier")
+    # Models - uses environment variable CACHE_DIR
+    models_cache_dir: Path = field(default_factory=get_env_cache_dir)
     active_models: List[str] = field(default_factory=lambda: ["florence", "tagger", "imagenet", "clip", "colors"])
     
     # Model configurations
