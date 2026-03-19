@@ -42,7 +42,7 @@ class Settings:
     # Model configurations
     florence_config: ModelConfig = field(default_factory=lambda: ModelConfig(
         name="florence",
-        model_id="microsoft/Florence-2-large",
+        model_id="MiaoshouAI/Florence-2-large-PromptGen-v2.0",
         dtype="float16"
     ))
     

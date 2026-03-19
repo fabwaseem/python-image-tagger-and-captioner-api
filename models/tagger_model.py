@@ -1,85 +1,114 @@
 """WD-ViT-Tagger-v3 model for multi-label image tagging."""
-import torch
+import numpy as np
+import pandas as pd
 from PIL import Image
 from typing import List, Tuple
-from transformers import AutoImageProcessor, AutoModelForImageClassification
+from huggingface_hub import hf_hub_download
+import onnxruntime as rt
 from .base_model import BaseModel
 
 
 class WDTaggerModel(BaseModel):
-    """WD-ViT-Tagger-v3 with 10,000+ tags."""
-    
+    """WD-ViT-Tagger-v3 via ONNX runtime — avoids broken transformers wrapper."""
+
     GENERAL_THRESH = 0.35
     CHAR_THRESH = 0.75
-    
+
+    MODEL_FILENAME = "model.onnx"
+    LABEL_FILENAME = "selected_tags.csv"
+
+    # Tag category IDs in selected_tags.csv
+    CAT_RATING = 9
+    CAT_GENERAL = 0
+    CAT_CHARACTER = 4
+
     def load(self):
-        """Load WD Tagger model and processor."""
-        candidates = [self.model_id]
+        """Download and load ONNX model + tag CSV."""
+        self.logger.info(f"Loading WD-ViT-Tagger (ONNX) from {self.model_id}...")
 
-        last_error = None
-        for candidate in candidates:
-            try:
-                self.logger.info(f"Loading WD-ViT-Tagger from {candidate}...")
+        csv_path = hf_hub_download(
+            self.model_id, self.LABEL_FILENAME, cache_dir=self.cache_dir
+        )
+        model_path = hf_hub_download(
+            self.model_id, self.MODEL_FILENAME, cache_dir=self.cache_dir
+        )
 
-                self.processor = AutoImageProcessor.from_pretrained(
-                    candidate,
-                    cache_dir=self.cache_dir,
-                )
+        df = pd.read_csv(csv_path)
+        self._tag_names = df["name"].tolist()
+        self._rating_idx  = list(np.where(df["category"] == self.CAT_RATING)[0])
+        self._general_idx = list(np.where(df["category"] == self.CAT_GENERAL)[0])
+        self._char_idx    = list(np.where(df["category"] == self.CAT_CHARACTER)[0])
 
-                self.model = AutoModelForImageClassification.from_pretrained(
-                    candidate,
-                    cache_dir=self.cache_dir,
-                    ignore_mismatched_sizes=True,
-                ).to(self.device).eval()
+        # Pick best available ONNX execution provider
+        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        self.model = rt.InferenceSession(model_path, providers=providers)
 
-                self.model_id = candidate
-                self.id2label = getattr(self.model.config, "id2label", {}) or {}
-                self._loaded = True
-                self.logger.info(f"WD Tagger loaded with {len(self.id2label)} labels")
-                return
-            except Exception as e:
-                last_error = e
-                self.logger.warning(f"Failed to load tagger candidate {candidate}: {e}")
+        # Input size is read from the model itself — no hard-coding needed
+        self._target_size = self.model.get_inputs()[0].shape[2]
+        self._input_name  = self.model.get_inputs()[0].name
 
-        raise RuntimeError(f"Unable to load WD tagger model: {last_error}")
+        self._loaded = True
+        self.logger.info(
+            f"WD Tagger loaded — {len(self._tag_names)} tags, "
+            f"input size: {self._target_size}×{self._target_size}"
+        )
+
+    def _prepare_image(self, img: Image.Image) -> np.ndarray:
+        """Pad to square, resize, convert to BGR float32 batch."""
+        # Flatten alpha onto white background
+        canvas = Image.new("RGBA", img.size, (255, 255, 255))
+        canvas.paste(img, mask=img.split()[3] if img.mode == "RGBA" else None)
+        img = canvas.convert("RGB")
+
+        # Pad to square
+        max_dim = max(img.size)
+        padded = Image.new("RGB", (max_dim, max_dim), (255, 255, 255))
+        padded.paste(img, ((max_dim - img.width) // 2, (max_dim - img.height) // 2))
+
+        # Resize to model input size
+        padded = padded.resize((self._target_size, self._target_size), Image.BICUBIC)
+
+        # HWC RGB → HWC BGR → float32, add batch dim
+        arr = np.asarray(padded, dtype=np.float32)[..., ::-1]
+        return np.expand_dims(arr, axis=0)
 
     def predict(self, img: Image.Image, threshold: float = 0.35) -> List[Tuple[str, str, float]]:
         """Predict tags for an image.
-        
+
         Args:
             img: PIL Image
             threshold: Minimum confidence threshold
-            
+
         Returns:
-            List of (tag_name, category, confidence) tuples
+            List of (tag_name, category, confidence) tuples sorted by confidence desc.
         """
         self.ensure_loaded()
-        
-        inputs = self.processor(images=img, return_tensors="pt").to(self.device)
-        
-        with torch.no_grad():
-            logits = self.model(**inputs).logits[0]
-        
-        probs = torch.sigmoid(logits).cpu().numpy()
-        tags = []
-        
-        for idx, score in enumerate(probs):
-            if score >= threshold:
-                raw_name = self.id2label.get(idx, f"tag_{idx}")
-                
-                # Parse Danbooru-style naming
-                if raw_name.startswith(("artist:", "copyright:")):
-                    cat = raw_name.split(":")[0]
-                    name = raw_name.split(":", 1)[1] if ":" in raw_name else raw_name
-                elif score >= self.CHAR_THRESH and "_" in raw_name and len(raw_name) < 30:
-                    cat = "character"
-                    name = raw_name
-                else:
-                    cat = "general"
-                    name = raw_name
-                
-                name = name.replace("_", " ").strip()
+
+        image_array = self._prepare_image(img)
+        (preds,) = self.model.run(None, {self._input_name: image_array})
+        scores = preds.flatten()
+
+        tags: List[Tuple[str, str, float]] = []
+
+        for i in self._char_idx:
+            score = float(scores[i])
+            if score >= self.CHAR_THRESH:
+                name = self._tag_names[i].replace("_", " ").strip()
                 if name:
-                    tags.append((name, cat, float(score)))
-        
+                    tags.append((name, "character", score))
+
+        for i in self._general_idx:
+            score = float(scores[i])
+            if score >= threshold:
+                name = self._tag_names[i].replace("_", " ").strip()
+                if name:
+                    tags.append((name, "general", score))
+
+        for i in self._rating_idx:
+            score = float(scores[i])
+            if score >= threshold:
+                name = self._tag_names[i].replace("_", " ").strip()
+                if name:
+                    tags.append((name, "rating", score))
+
         return sorted(tags, key=lambda x: -x[2])

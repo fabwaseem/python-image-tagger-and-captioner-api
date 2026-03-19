@@ -11,17 +11,19 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Query, Re
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from PIL import Image
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
-from python_multipart import MultipartParseError
 
 # Import existing services and models
-from config import Settings
-from models.florence_model import FlorenceModel
-from models.tagger_model import WDTaggerModel
-from models.base_model import BaseModel as BaseModelClass
-from services.model_manager import ModelManager
-from utils.image_utils import ImageUtils
-from utils.color_extractor import ColorExtractor
+from image_classifier.config import Settings
+from image_classifier.services import ModelManager
+from image_classifier.utils.color_extractor import ColorExtractor
+
+# These imports are placeholders - not directly used in main.py
+FlorenceModel = None
+WDTaggerModel = None
+BaseModelClass = None
+ImageUtils = None
 
 
 # ============================================================
@@ -358,11 +360,18 @@ async def process_image_async(
         file_size=len(content)
     )
     
-    # Resize if needed
+    # Resize if needed (but keep different sizes for different models)
     if api_config.MAX_IMAGE_SIZE and max(img.size) > api_config.MAX_IMAGE_SIZE:
         img.thumbnail((api_config.MAX_IMAGE_SIZE, api_config.MAX_IMAGE_SIZE), Image.Resampling.LANCZOS)
         metadata.width = img.width
         metadata.height = img.height
+    
+    # Create copies for different models (each may need different sizes)
+    img_for_tagger = img.copy()
+    img_for_tagger = img_for_tagger.resize((448, 448), Image.Resampling.LANCZOS)
+    
+    img_for_florence = img.copy()
+    img_for_colors = img.copy()
     
     # Process with models
     captions_result = None
@@ -400,7 +409,7 @@ async def process_image_async(
             if tagger:
                 models_used.append("tagger")
                 try:
-                    tags = tagger.predict(img, threshold=api_config.TAG_THRESHOLD)
+                    tags = tagger.predict(img_for_tagger, threshold=api_config.TAG_THRESHOLD)
                     if tags:
                         tags_result = [TagResult(name=t[0], category=t[1], confidence=t[2]) for t in tags]
                 except Exception as e:
@@ -411,7 +420,7 @@ async def process_image_async(
         if "colors" in settings.active_models:
             models_used.append("colors")
             try:
-                colors = ColorExtractor.extract_colors(img, api_config.NUM_COLORS)
+                colors = ColorExtractor.extract_colors(img_for_colors, api_config.NUM_COLORS)
                 if colors:
                     colors_result = [ColorResult(**c) for c in colors]
             except Exception as e:
@@ -712,15 +721,15 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
-@app.exception_handler(MultipartParseError)
-async def multipart_error_handler(request: Request, exc: MultipartParseError):
-    """Handle multipart parsing errors."""
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle validation errors."""
     return JSONResponse(
-        status_code=400,
+        status_code=422,
         content=ErrorResponse(
-            error="Invalid multipart data",
+            error="Validation error",
             detail=str(exc),
-            status_code=400
+            status_code=422
         ).model_dump()
     )
 
