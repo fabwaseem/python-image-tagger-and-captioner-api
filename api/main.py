@@ -129,7 +129,6 @@ class AnalysisResponse(BaseModel):
     tags: Optional[List[TagResult]] = None
     colors: Optional[List[ColorResult]] = None
     objects: Optional[List[ObjectDetection]] = None
-    imagenet_tags: Optional[List[TagResult]] = None
     clip_embedding: Optional[List[float]] = None
     processing_time: float
     models_used: List[str]
@@ -463,6 +462,15 @@ async def process_image_async(
                 except Exception as e:
                     logger.warning(f"CLIP embedding failed: {e}")
     
+    # Merge tags and imagenet_tags into single tags array
+    merged_tags = None
+    if tags_result or imagenet_result:
+        merged_tags = []
+        if tags_result:
+            merged_tags.extend(tags_result)
+        if imagenet_result:
+            merged_tags.extend(imagenet_result)
+    
     processing_time = time.time() - start_time
     
     return AnalysisResponse(
@@ -470,10 +478,9 @@ async def process_image_async(
         message="Image analyzed successfully",
         metadata=metadata,
         captions=captions_result,
-        tags=tags_result,
+        tags=merged_tags,
         colors=colors_result,
         objects=objects_result if objects_result else None,
-        imagenet_tags=imagenet_result,
         clip_embedding=clip_embedding_result,
         processing_time=round(processing_time, 3),
         models_used=models_used,
@@ -619,7 +626,6 @@ async def analyze_image(
                 f"Captions: {bool(result.captions)} | "
                 f"Tags: {len(result.tags or [])} | "
                 f"Colors: {len(result.colors or [])} | "
-                f"ImageNet: {len(result.imagenet_tags or [])} | "
                 f"CLIP: {bool(result.clip_embedding)} | "
                 f"Time: {result.processing_time}s"
             )
