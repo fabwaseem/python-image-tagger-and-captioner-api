@@ -52,6 +52,7 @@ logs/
 docs/_build/
 *.md
 !requirements.txt
+!README.md
 
 # Docker
 Dockerfile*
