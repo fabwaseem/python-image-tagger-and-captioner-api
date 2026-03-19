@@ -41,7 +41,6 @@ ENV/
 
 # Model cache
 .cache/
-models/
 
 # Logs
 *.log

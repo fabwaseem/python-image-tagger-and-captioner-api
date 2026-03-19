@@ -105,7 +105,7 @@ class ModelManager:
             model = model_class(
                 model_id=config.model_id,
                 device=self.device,
-                cache_dir=str(config.cache_dir) if config.cache_dir else None
+                cache_dir=str(config.cache_dir) if config.cache_dir else None,
             )
             model.load()
             return model
