@@ -39,8 +39,8 @@ class APIConfig:
     DEBUG: bool = os.getenv("API_DEBUG", "false").lower() == "true"
     
     # Request limits
-    MAX_REQUEST_SIZE: int = int(os.getenv("MAX_REQUEST_SIZE", str(10 * 1024 * 1024)))  # 10MB default
-    MAX_IMAGE_SIZE: int = int(os.getenv("MAX_IMAGE_SIZE", "4096"))
+    MAX_REQUEST_SIZE: int = int(os.getenv("MAX_REQUEST_SIZE", str(100 * 1024 * 1024))) 
+    MAX_IMAGE_SIZE: int = int(os.getenv("MAX_IMAGE_SIZE", "12048"))
     ALLOWED_FORMATS: List[str] = os.getenv(
         "ALLOWED_FORMATS", 
         "jpg,jpeg,png,gif,bmp,webp,tiff,tif"
@@ -50,12 +50,14 @@ class APIConfig:
     DEVICE: Optional[str] = os.getenv("DEVICE", None)  # auto-detect if None
     CACHE_DIR: Path = Path(os.getenv("CACHE_DIR", str(Path.home() / ".cache" / "image_classifier")))
     TAG_THRESHOLD: float = float(os.getenv("TAG_THRESHOLD", "0.35"))
-    NUM_COLORS: int = int(os.getenv("NUM_COLORS", "8"))
+    NUM_COLORS: int = int(os.getenv("NUM_COLORS", "10"))
     
     # Model selection (which models to use for API)
     ENABLE_FLORENCE: bool = os.getenv("ENABLE_FLORENCE", "true").lower() == "true"
     ENABLE_TAGGER: bool = os.getenv("ENABLE_TAGGER", "true").lower() == "true"
     ENABLE_COLORS: bool = os.getenv("ENABLE_COLORS", "true").lower() == "true"
+    ENABLE_IMAGENET: bool = os.getenv("ENABLE_IMAGENET", "true").lower() == "true"
+    ENABLE_CLIP: bool = os.getenv("ENABLE_CLIP", "true").lower() == "true"
     
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
@@ -127,6 +129,8 @@ class AnalysisResponse(BaseModel):
     tags: Optional[List[TagResult]] = None
     colors: Optional[List[ColorResult]] = None
     objects: Optional[List[ObjectDetection]] = None
+    imagenet_tags: Optional[List[TagResult]] = None
+    clip_embedding: Optional[List[float]] = None
     processing_time: float
     models_used: List[str]
     error: Optional[str] = None
@@ -194,7 +198,7 @@ async def lifespan(app: FastAPI):
     settings.device = api_config.DEVICE
     settings.models_cache_dir = api_config.CACHE_DIR
     settings.tag_threshold = api_config.TAG_THRESHOLD
-    settings.max_image_size = min(api_config.MAX_IMAGE_SIZE, 2048)
+    settings.max_image_size = min(api_config.MAX_IMAGE_SIZE, 12048)
     settings.num_colors = api_config.NUM_COLORS
     
     # Set active models based on config
@@ -205,6 +209,10 @@ async def lifespan(app: FastAPI):
         settings.active_models.append("tagger")
     if api_config.ENABLE_COLORS:
         settings.active_models.append("colors")
+    if api_config.ENABLE_IMAGENET:
+        settings.active_models.append("imagenet")
+    if api_config.ENABLE_CLIP:
+        settings.active_models.append("clip")
     
     model_manager = ModelManager(settings)
     logger.info(f"Active models: {settings.active_models}")
@@ -319,7 +327,9 @@ async def process_image_async(
     include_captions: bool = True,
     include_tags: bool = True,
     include_colors: bool = True,
-    include_objects: bool = False
+    include_objects: bool = False,
+    include_imagenet: bool = True,
+    include_clip: bool = False,
 ) -> AnalysisResponse:
     """Process image through the ML pipeline.
     
@@ -329,6 +339,8 @@ async def process_image_async(
         include_tags: Include WD-ViT-Tagger tags
         include_colors: Include color palette
         include_objects: Include object detection
+        include_imagenet: Include ImageNet classification
+        include_clip: Include CLIP embeddings
         
     Returns:
         AnalysisResponse with all results
@@ -338,6 +350,9 @@ async def process_image_async(
     
     models_used = []
     error_msg = None
+    
+
+    tagger_threshold = api_config.TAG_THRESHOLD
     
     # Read image content
     content = await file.read()
@@ -360,12 +375,6 @@ async def process_image_async(
         file_size=len(content)
     )
     
-    # Resize if needed (but keep different sizes for different models)
-    if api_config.MAX_IMAGE_SIZE and max(img.size) > api_config.MAX_IMAGE_SIZE:
-        img.thumbnail((api_config.MAX_IMAGE_SIZE, api_config.MAX_IMAGE_SIZE), Image.Resampling.LANCZOS)
-        metadata.width = img.width
-        metadata.height = img.height
-    
     # Create copies for different models (each may need different sizes)
     img_for_tagger = img.copy()
     img_for_tagger = img_for_tagger.resize((448, 448), Image.Resampling.LANCZOS)
@@ -378,6 +387,8 @@ async def process_image_async(
     tags_result = None
     colors_result = None
     objects_result = []
+    imagenet_result = None
+    clip_embedding_result = None
     
     # Florence-2 captions and object detection
     if include_captions or include_objects:
@@ -409,7 +420,7 @@ async def process_image_async(
             if tagger:
                 models_used.append("tagger")
                 try:
-                    tags = tagger.predict(img_for_tagger, threshold=api_config.TAG_THRESHOLD)
+                    tags = tagger.predict(img_for_tagger, threshold=tagger_threshold)
                     if tags:
                         tags_result = [TagResult(name=t[0], category=t[1], confidence=t[2]) for t in tags]
                 except Exception as e:
@@ -426,6 +437,32 @@ async def process_image_async(
             except Exception as e:
                 logger.warning(f"Color extraction failed: {e}")
     
+    # ImageNet classification
+    if include_imagenet:
+        if "imagenet" in settings.active_models:
+            imagenet = model_manager.get_model("imagenet")
+            if imagenet:
+                models_used.append("imagenet")
+                try:
+                    imagenet_tags = imagenet.predict(img)
+                    if imagenet_tags:
+                        imagenet_result = [TagResult(name=t[0], category=t[1], confidence=t[2]) for t in imagenet_tags]
+                except Exception as e:
+                    logger.warning(f"ImageNet failed: {e}")
+    
+    # CLIP embeddings
+    if include_clip:
+        if "clip" in settings.active_models:
+            clip = model_manager.get_model("clip")
+            if clip:
+                models_used.append("clip")
+                try:
+                    embedding = clip.embed(img)
+                    if embedding is not None:
+                        clip_embedding_result = embedding.tolist()
+                except Exception as e:
+                    logger.warning(f"CLIP embedding failed: {e}")
+    
     processing_time = time.time() - start_time
     
     return AnalysisResponse(
@@ -436,6 +473,8 @@ async def process_image_async(
         tags=tags_result,
         colors=colors_result,
         objects=objects_result if objects_result else None,
+        imagenet_tags=imagenet_result,
+        clip_embedding=clip_embedding_result,
         processing_time=round(processing_time, 3),
         models_used=models_used,
         error=error_msg
@@ -481,7 +520,9 @@ async def health_check():
             "enabled_models": {
                 "florence": api_config.ENABLE_FLORENCE,
                 "tagger": api_config.ENABLE_TAGGER,
-                "colors": api_config.ENABLE_COLORS
+                "colors": api_config.ENABLE_COLORS,
+                "imagenet": api_config.ENABLE_IMAGENET,
+                "clip": api_config.ENABLE_CLIP
             }
         }
     )
@@ -493,19 +534,23 @@ async def health_check():
     tags=["Analysis"],
     summary="Analyze an image",
     description="""
-    Upload an image for comprehensive analysis through Florence-2 and WD-ViT-Tagger.
+    Upload an image for comprehensive analysis through multiple models.
     
     **Processing includes:**
-    - Caption generation (short, detailed, more detailed)
-    - Multi-label tagging with confidence scores
+    - Caption generation (Florence-2)
+    - Multi-label tagging (WD-ViT-Tagger)
     - Dominant color palette extraction
-    - Optional object detection
+    - Object detection (Florence-2)
+    - ImageNet classification (ViT)
+    - CLIP embeddings
     
     **Response includes:**
     - Image metadata (dimensions, format, orientation)
     - All generated captions
     - Categorized tags with confidence scores
     - Color palette with percentages
+    - ImageNet predictions
+    - CLIP embedding vector
     - Processing time and model information
     """
 )
@@ -516,6 +561,7 @@ async def analyze_image(
         description="Image file to analyze (JPEG, PNG, GIF, BMP, WebP, TIFF)",
         media_type="image/*"
     ),
+    # Model inclusion flags
     include_captions: bool = Query(
         True,
         description="Include caption generation (Florence-2)"
@@ -529,9 +575,17 @@ async def analyze_image(
         description="Include color palette extraction"
     ),
     include_objects: bool = Query(
-        False,
+        True,
         description="Include object detection (Florence-2)"
-    )
+    ),
+    include_imagenet: bool = Query(
+        True,
+        description="Include ImageNet classification (ViT)"
+    ),
+    include_clip: bool = Query(
+        False,
+        description="Include CLIP embeddings"
+    ),
 ):
     """Analyze an uploaded image."""
     # Log request
@@ -554,7 +608,9 @@ async def analyze_image(
             include_captions=include_captions,
             include_tags=include_tags,
             include_colors=include_colors,
-            include_objects=include_objects
+            include_objects=include_objects,
+            include_imagenet=include_imagenet,
+            include_clip=include_clip,
         )
         
         if api_config.LOG_REQUESTS:
@@ -563,6 +619,8 @@ async def analyze_image(
                 f"Captions: {bool(result.captions)} | "
                 f"Tags: {len(result.tags or [])} | "
                 f"Colors: {len(result.colors or [])} | "
+                f"ImageNet: {len(result.imagenet_tags or [])} | "
+                f"CLIP: {bool(result.clip_embedding)} | "
                 f"Time: {result.processing_time}s"
             )
         
@@ -576,133 +634,6 @@ async def analyze_image(
             status_code=500,
             detail=f"Failed to process image: {str(e)}"
         )
-
-
-@app.post(
-    "/api/v1/caption",
-    response_model=AnalysisResponse,
-    tags=["Analysis"],
-    summary="Generate captions only"
-)
-async def generate_captions(
-    request: Request,
-    file: UploadFile = File(..., description="Image file to caption"),
-    detail_level: str = Query(
-        "all",
-        description="Caption detail level: short, detailed, more_detailed, or all"
-    )
-):
-    """Generate captions for an image using Florence-2."""
-    if api_config.LOG_REQUESTS:
-        logger.info(f"Request: {request.method} {request.url.path} - {file.filename}")
-    
-    validate_image_file(file)
-    
-    # Determine what to include
-    include_captions = True
-    include_tags = False
-    include_colors = False
-    include_objects = False
-    
-    result = await process_image_async(
-        file,
-        include_captions=include_captions,
-        include_tags=include_tags,
-        include_colors=include_colors,
-        include_objects=include_objects
-    )
-    
-    # Filter captions if needed
-    if detail_level != "all" and result.captions:
-        filtered = {}
-        if detail_level == "short":
-            filtered["short"] = result.captions.short
-        elif detail_level == "detailed":
-            filtered["detailed"] = result.captions.detailed
-        elif detail_level == "more_detailed":
-            filtered["more_detailed"] = result.captions.more_detailed
-        result.captions = CaptionResult(**filtered) if filtered else None
-    
-    return result
-
-
-@app.post(
-    "/api/v1/tags",
-    response_model=AnalysisResponse,
-    tags=["Analysis"],
-    summary="Generate tags only"
-)
-async def generate_tags(
-    request: Request,
-    file: UploadFile = File(..., description="Image file to tag"),
-    threshold: float = Query(
-        api_config.TAG_THRESHOLD,
-        ge=0.0,
-        le=1.0,
-        description="Minimum confidence threshold for tags"
-    )
-):
-    """Generate tags for an image using WD-ViT-Tagger."""
-    if api_config.LOG_REQUESTS:
-        logger.info(f"Request: {request.method} {request.url.path} - {file.filename}")
-    
-    validate_image_file(file)
-    
-    # Temporarily adjust threshold
-    original_threshold = api_config.TAG_THRESHOLD
-    api_config.TAG_THRESHOLD = threshold
-    
-    try:
-        result = await process_image_async(
-            file,
-            include_captions=False,
-            include_tags=True,
-            include_colors=False,
-            include_objects=False
-        )
-    finally:
-        api_config.TAG_THRESHOLD = original_threshold
-    
-    return result
-
-
-@app.post(
-    "/api/v1/colors",
-    response_model=AnalysisResponse,
-    tags=["Analysis"],
-    summary="Extract colors only"
-)
-async def extract_colors(
-    request: Request,
-    file: UploadFile = File(..., description="Image file for color extraction"),
-    num_colors: int = Query(
-        api_config.NUM_COLORS,
-        ge=1,
-        le=16,
-        description="Number of colors to extract"
-    )
-):
-    """Extract dominant colors from an image."""
-    if api_config.LOG_REQUESTS:
-        logger.info(f"Request: {request.method} {request.url.path} - {file.filename}")
-    
-    validate_image_file(file)
-    
-    original_num_colors = api_config.NUM_COLORS
-    api_config.NUM_COLORS = num_colors
-    
-    try:
-        result = await process_image_async(
-            file,
-            include_captions=False,
-            include_tags=False,
-            include_colors=True,
-            include_objects=False
-        )
-    finally:
-        api_config.NUM_COLORS = original_num_colors
-    
-    return result
 
 
 # ============================================================
