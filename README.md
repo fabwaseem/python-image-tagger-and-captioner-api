@@ -1,6 +1,6 @@
-# Image Classifier
+# Image Tagger and Captioner API
 
-A robust, production-ready AI-powered image classification and tagging system with proper OOP architecture.
+Python package, CLI and FastAPI service that tags, captions and colour-analyses images with several open models, and stores the results in SQLite.
 
 ## Features
 
@@ -17,10 +17,15 @@ A robust, production-ready AI-powered image classification and tagging system wi
 
 ## Installation
 
+The code is a Python package named `image_classifier`, so the repository folder must be called `image_classifier` to be importable:
+
 ```bash
+git clone https://github.com/fabwaseem/python-image-tagger-and-captioner-api.git image_classifier
 cd image_classifier
 pip install -r requirements.txt
 ```
+
+Run the commands below from the parent directory of `image_classifier`.
 
 ## Usage
 
@@ -133,9 +138,9 @@ The API will be available at `http://localhost:8000`. Visit `/docs` for the inte
 
 ### API Endpoints
 
-- `POST /api/v1/classify` - Upload and classify an image
-- `GET /api/v1/models` - List available models
-- `GET /health` - Health check endpoint
+- `POST /api/v1/analyze` - Upload an image and get captions, tags, colours, ImageNet predictions and a CLIP embedding
+- `GET /api/v1/health` - Health check
+- `GET /` - API info; interactive docs at `/docs` and `/redoc`
 
 ## Railway Deployment
 
@@ -185,7 +190,7 @@ This project is configured for deployment on Railway.app.
 - `railway.json` - Railway project configuration
 - `Dockerfile` - Docker build configuration
 - `Procfile` - Process definition for Railway
-- `api/.env.production` - Production environment variables template
+- `api/.env.example` - Environment variable template
 
 ### Recommended Settings for Railway
 
@@ -208,4 +213,6 @@ Railway's free tier does not include GPU. The API is configured to run on CPU by
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
+
+Built by [Waseem Anjum](https://fabwaseem.com).
